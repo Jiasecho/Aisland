@@ -1,0 +1,8 @@
+* text=auto
+*.bat text eol=crlf
+*.vbs binary
+*.py text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+tests/fixtures/*.pem binary

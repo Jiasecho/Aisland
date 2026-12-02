@@ -1,0 +1,34 @@
+# 本地环境
+.venv/
+.build-tools/
+.build-tests/
+.workbuddy/
+build/
+dist/
+__pycache__/
+*.pyc
+
+# 个人配置与数据（含 API Key、剪贴板 / 翻译历史、日志）
+config.json
+config.backup.json
+config.tmp
+private_defaults.json
+private_weather_defaults.json
+.env
+.env.*
+!.env.example
+*.key
+*.pfx
+*.p12
+*.log
+data/
+
+# 调试脚本与截图（含屏幕内容）
+scratch/
+
+# 译声原项目、模型、字典（体积大，本地使用）
+translator/
+models/
+
+# 宣传视频素材与输出
+promo/
