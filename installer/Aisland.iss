@@ -330,7 +330,16 @@ end;
 function CanLaunchApplication: Boolean;
 begin
   Result := (not MigrationFailed) and
+    (ExpandConstant('{param:RESTRICTEDSTART|0}') <> '1') and
     (ExpandConstant('{param:NORUN|0}') <> '1');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and
+     (ExpandConstant('{param:RESTRICTEDSTART|0}') = '1') then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 + #13#10 +
+      '本次安装由受限权限启动。请从 Windows 开始菜单或桌面快捷方式启动 Aisland。';
 end;
 
 function GetCustomSetupExitCode: Integer;

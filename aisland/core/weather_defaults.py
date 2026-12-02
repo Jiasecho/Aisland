@@ -27,6 +27,11 @@ def validate_weather_defaults(value) -> dict:
     provider = weather.get("provider")
     fields = connection_fields(provider)
     allowed = {"provider", *fields, "cities", "allow_foreign_supplement"}
+    migrate_from = weather.get("migrate_from")
+    if "migrate_from" in weather:
+        if provider != "qweather" or migrate_from not in ("caiyun", "open-meteo", "openweather"):
+            return {}
+        allowed.add("migrate_from")
     if not fields or set(weather) != allowed or weather.get("allow_foreign_supplement") is not False:
         return {}
     credentials = {}
@@ -68,7 +73,8 @@ def validate_weather_defaults(value) -> dict:
             return {}
         cleaned.append({"name": name.strip(), "lat": lat, "lon": lon, "country": country.upper()})
     return {"weather": {"provider": provider, **credentials, "cities": cleaned,
-                        "allow_foreign_supplement": False}}
+                        "allow_foreign_supplement": False,
+                        **({"migrate_from": migrate_from} if migrate_from is not None else {})}}
 
 
 def load_weather_defaults(resource_root: Path, *, frozen: bool) -> dict:
@@ -97,7 +103,8 @@ def apply_weather_defaults(config: dict, user: dict, personal: dict) -> dict:
     bundled = private["weather"]
     provider = bundled["provider"]
     fields = connection_fields(provider)
-    if selected.get("provider") not in (None, "", provider):
+    migration = bundled.get("migrate_from") and selected.get("provider") == bundled["migrate_from"]
+    if selected.get("provider") not in (None, "", provider) and not migration:
         return output
     # This explicitly requested private profile uses domestic forecasts even
     # when an existing installation already owns its own valid Caiyun key.

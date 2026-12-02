@@ -32,7 +32,12 @@ from aisland.core.runtime import (DATA_DIR, INSTALL_ROOT, LEGACY_HOME_ENV, PATHS
                                  adopt_legacy_state, import_legacy_data, rotate_log)
 
 # 安装版第一次用新名字启动时，接管旧品牌留下的用户数据目录（含 config.json）。
-adopt_legacy_state(PATHS)
+try:
+    adopt_legacy_state(PATHS)
+except OSError:
+    from aisland.maintenance import report_startup_failure
+    report_startup_failure(DATA_DIR)
+    sys.exit(1)
 
 if "--adopt-translation-defaults" in sys.argv:
     parser = argparse.ArgumentParser()
@@ -84,9 +89,14 @@ class _Tee:
                 pass
 
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-rotate_log(DATA_DIR / "aisland.log")
-_log = (DATA_DIR / "aisland.log").open("a", encoding="utf-8", buffering=1)
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    rotate_log(DATA_DIR / "aisland.log")
+    _log = (DATA_DIR / "aisland.log").open("a", encoding="utf-8", buffering=1)
+except OSError:
+    from aisland.maintenance import report_startup_failure
+    report_startup_failure(DATA_DIR)
+    sys.exit(1)
 sys.stdout = _Tee(sys.stdout, _log)
 sys.stderr = _Tee(sys.stderr, _log)
 

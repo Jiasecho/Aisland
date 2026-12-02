@@ -9,6 +9,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -16,8 +17,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Aisland Installation")]
 [assembly: AssemblyProduct("Aisland")]
 [assembly: AssemblyVersion("__VERSION__.0")]
-[assembly: AssemblyFileVersion("__VERSION__.3")]
-[assembly: AssemblyInformationalVersion("__VERSION__ installer revision 3")]
+[assembly: AssemblyFileVersion("__VERSION__.4")]
+[assembly: AssemblyInformationalVersion("__VERSION__ installer revision 4")]
 
 internal static class SetupBootstrap
 {
@@ -29,6 +30,39 @@ internal static class SetupBootstrap
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateDirectoryW(string path, IntPtr securityAttributes);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr data, int size, out int required);
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
+
+    private static bool IsRestrictedStart()
+    {
+        try
+        {
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            {
+                int required;
+                GetTokenInformation(identity.Token, 25, IntPtr.Zero, 0, out required);
+                if (required <= 0) return true;
+                IntPtr data = Marshal.AllocHGlobal(Math.Max(required, 4));
+                try
+                {
+                    if (!GetTokenInformation(identity.Token, 25, data, required, out required)) return true;
+                    IntPtr sid = Marshal.ReadIntPtr(data);
+                    int count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+                    if (count == 0 || (uint)Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(count - 1))) < 8192)
+                        return true;
+                    if (!GetTokenInformation(identity.Token, 29, data, 4, out required)) return true;
+                    return Marshal.ReadInt32(data) != 0;
+                }
+                finally { Marshal.FreeHGlobal(data); }
+            }
+        }
+        catch { return true; }  // Unknown original-user access must never trigger an automatic app launch.
+    }
 
     [STAThread]
     private static int Main(string[] args)
@@ -144,11 +178,15 @@ internal static class SetupBootstrap
         throw new IOException("无法创建唯一安装缓存目录。");
     }
 
-    private static List<string> ForwardArguments(string[] args)
+    private static List<string> ForwardArguments(string[] args, bool restricted)
     {
         List<string> result = new List<string>(args);
         if (!Array.Exists(args, delegate(string a) { return a.StartsWith("/LANG=", StringComparison.OrdinalIgnoreCase); }))
             result.Add("/LANG=chinesesimp");
+        // Do not ask the elevated installer to launch the app with a Low or
+        // AppContainer original token. No token elevation, broker or ACL edits.
+        result.RemoveAll(delegate(string a) { return a.StartsWith("/RESTRICTEDSTART=", StringComparison.OrdinalIgnoreCase); });
+        result.Add(restricted ? "/RESTRICTEDSTART=1" : "/RESTRICTEDSTART=0");
         return result;
     }
 
@@ -225,7 +263,7 @@ internal static class SetupBootstrap
                 if (guard.Length != PayloadLength ||
                     BitConverter.ToString(digest.ComputeHash(guard)).Replace("-", "") != PayloadHash)
                     throw new IOException("安装文件完整性校验未通过，请重新获取安装文件。");
-                List<string> forwarded = ForwardArguments(args);
+                List<string> forwarded = ForwardArguments(args, IsRestrictedStart());
                 string userHome = OriginalUserHome(args);
                 if (!Array.Exists(args, delegate(string a) { return a.StartsWith("/USERDATA=", StringComparison.OrdinalIgnoreCase); }))
                     forwarded.Add("/USERDATA=" + userHome);

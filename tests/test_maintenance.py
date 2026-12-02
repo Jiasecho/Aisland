@@ -68,6 +68,40 @@ class MaintenanceTests(unittest.TestCase):
              mock.patch("aisland.maintenance.tempfile.gettempdir", return_value=str(self.fallback)):
             self.assertIsNone(log_import_failure(self.blocked, "original failure"))
 
+    def test_normal_startup_permission_failures_exit_cleanly_before_loading_qt(self):
+        for stage in ("mkdir", "log-open", "legacy-import"):
+            with self.subTest(stage=stage):
+                runtime = types.ModuleType("aisland.core.runtime")
+                runtime.DATA_DIR = self.blocked
+                runtime.INSTALL_ROOT = self.root
+                runtime.PATHS = object()
+                runtime.LEGACY_HOME_ENV = "WISLAND_USER_HOME"
+                runtime.rotate_log = lambda *_args: False
+                runtime.adopt_legacy_state = mock.Mock()
+                runtime.import_legacy_data = mock.Mock()
+                if stage == "legacy-import":
+                    runtime.adopt_legacy_state.side_effect = PermissionError(5, "fixture denied")
+                original_open, original_mkdir = Path.open, Path.mkdir
+                def mkdir(path, *args, **kwargs):
+                    if stage == "mkdir" and path == self.blocked:
+                        raise PermissionError(5, "fixture denied")
+                    return original_mkdir(path, *args, **kwargs)
+                def open_log(path, *args, **kwargs):
+                    if path == self.blocked / "aisland.log":
+                        raise PermissionError(5, "fixture denied")
+                    return original_open(path, *args, **kwargs)
+                with (mock.patch.dict(sys.modules, {"aisland.core.runtime": runtime}),
+                      mock.patch.object(sys, "argv", [str(PROJECT / "run.pyw")]),
+                      mock.patch("os.chdir"), mock.patch.object(Path, "mkdir", mkdir),
+                      mock.patch.object(Path, "open", open_log),
+                      mock.patch("aisland.maintenance.report_startup_failure") as report):
+                    with self.assertRaises(SystemExit) as stopped:
+                        runpy.run_path(str(PROJECT / "run.pyw"), run_name="__main__")
+                self.assertEqual(stopped.exception.code, 1)
+                report.assert_called_once_with(self.blocked)
+                self.assertNotIn("aisland.app", sys.modules)
+                self.assertFalse(any(name.startswith("PySide6") for name in sys.modules))
+
     def test_import_cli_returns_one_without_initializing_app_or_qt(self):
         fake_runtime = types.ModuleType("aisland.core.runtime")
         fake_runtime.DATA_DIR = self.blocked

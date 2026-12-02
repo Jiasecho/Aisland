@@ -65,7 +65,7 @@ def main() -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     # Staging and destination are inside the project; replacement is atomic.
     os.replace(staged_exe, output)
-    info = {"version": version, "installer_revision": 3, "output": str(output),
+    info = {"version": version, "installer_revision": 4, "output": str(output),
         "bytes": output.stat().st_size, "sha256": digest(output),
         "native_payload": str(payload), "native_payload_sha256": payload_hash,
         "temp_scope": "Child process only; stable application-owned cache",

@@ -5,12 +5,16 @@ param(
     [switch]$WithoutPersonalDefaults,
     [switch]$IncludePersonalDefaults,
     [switch]$IncludeWeatherDefaults,
+    [ValidateSet('caiyun', 'open-meteo', 'openweather')][string]$ReplaceWeatherProvider,
     [string]$UpdateFrom,
     [switch]$FullOnly,
     [switch]$KeepPreviousReleases,
     [switch]$DirectExe
 )
 $ErrorActionPreference = 'Stop'
+if ($ReplaceWeatherProvider -and -not $IncludeWeatherDefaults) {
+    throw 'Weather migration requires an explicit private weather build.'
+}
 if ($WithoutPersonalDefaults -and ($IncludePersonalDefaults -or $IncludeWeatherDefaults)) {
     throw 'Public and private defaults options cannot be combined.'
 }
@@ -88,6 +92,7 @@ if ($WithoutPersonalDefaults -and -not $FullOnly) {
 $prepareArgs = @('-I', '-S', (Join-Path $PSScriptRoot 'scripts\prepare_personal_defaults.py'))
 if ($WithoutPersonalDefaults) { $prepareArgs += '--without-personal-defaults' }
 if ($IncludeWeatherDefaults) { $prepareArgs += '--include-weather' }
+if ($ReplaceWeatherProvider) { $prepareArgs += @('--replace-weather-provider', $ReplaceWeatherProvider) }
 & $pythonPath @prepareArgs
 if ($LASTEXITCODE -ne 0) { throw 'Personal translation defaults preparation failed.' }
 $env:AISLAND_BUNDLE_PERSONAL_DEFAULTS = if ($WithoutPersonalDefaults) { '0' } else { '1' }

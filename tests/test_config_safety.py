@@ -191,6 +191,24 @@ class ConfigSafetyTests(unittest.TestCase):
         module.cfg.load()
         self.assertEqual(module.cfg.get("weather.qweather_api_key"), "FICTIONAL-QWEATHER-KEY")
 
+    def test_explicit_private_migration_switches_caiyun_without_saving_the_new_key(self):
+        module, path, _ = self.load_module(json.dumps({"weather": {"provider": "caiyun", "caiyun_token": "OWN-CAIYUN-TOKEN"}}))
+        module.cfg._weather_defaults = {"weather": {
+            "provider": "qweather", "migrate_from": "caiyun", "qweather_api_host": "fixture.qweatherapi.com",
+            "qweather_api_key": "FICTIONAL-QWEATHER-KEY", "allow_foreign_supplement": False,
+            "cities": [{"name": "上海", "lat": 31.23, "lon": 121.47, "country": "CN"}],
+        }}
+        module.cfg.load()
+        self.assertEqual(module.cfg.get("weather.provider"), "qweather")
+        module.cfg.set("island.theme", "dark")
+        saved = json.loads(path.read_text(encoding="utf-8"))["weather"]
+        self.assertEqual(saved["provider"], "qweather")
+        self.assertEqual(saved["qweather_api_key"], "")
+        self.assertEqual(saved["caiyun_token"], "OWN-CAIYUN-TOKEN")
+        module.cfg.load()
+        self.assertEqual(module.cfg.get("weather.provider"), "qweather")
+        self.assertEqual(module.cfg.get("weather.qweather_api_key"), "FICTIONAL-QWEATHER-KEY")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -43,11 +43,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--without-personal-defaults", action="store_true")
     parser.add_argument("--include-weather", action="store_true")
+    parser.add_argument("--replace-weather-provider", choices=("caiyun", "open-meteo", "openweather"))
     args = parser.parse_args()
     output = root / "build" / "personal-defaults" / "private_defaults.json"
     weather_output = output.with_name("private_weather_defaults.json")
     if args.without_personal_defaults and args.include_weather:
         parser.error("Private weather defaults require a private build")
+    if args.replace_weather_provider and not args.include_weather:
+        parser.error("Weather provider migration requires an explicit private weather build")
     if args.without_personal_defaults:
         output.unlink(missing_ok=True)
         weather_output.unlink(missing_ok=True)
@@ -56,7 +59,7 @@ def main() -> int:
     try:
         config = json.loads((root / "config.json").read_text(encoding="utf-8-sig"))
         defaults = extract_personal_defaults(config)
-        weather = extract_weather_defaults(config) if args.include_weather else None
+        weather = extract_weather_defaults(config, migrate_from=args.replace_weather_provider) if args.include_weather else None
     except Exception:
         # Do not include raw configuration values or exception reprs in build logs.
         print("Cannot prepare personal defaults: check the requested source connection settings.")
@@ -73,11 +76,12 @@ def main() -> int:
         weather_output.unlink(missing_ok=True)
     print(json.dumps({"personal_defaults_included": True,
                       "fields": ["translate.api_key", "translate.base_url", "translate.model"],
-                      "caiyun_defaults_included": weather is not None}))
+                      "weather_defaults_included": weather is not None,
+                      "weather_provider": weather["weather"]["provider"] if weather is not None else None}))
     return 0
 
 
-def extract_weather_defaults(config: dict) -> dict:
+def extract_weather_defaults(config: dict, *, migrate_from: str | None = None) -> dict:
     root = Path(__file__).resolve().parents[1]
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
@@ -106,6 +110,7 @@ def extract_weather_defaults(config: dict) -> dict:
         **{key: raw.get(key) or "" for key in connection_fields(raw.get("provider"))},
         "cities": clean_cities,
         "allow_foreign_supplement": False,
+        **({"migrate_from": migrate_from} if migrate_from is not None else {}),
     }}
     validated = validate_weather_defaults(resource)
     if not validated or len(validated["weather"]["cities"]) != len(cities):

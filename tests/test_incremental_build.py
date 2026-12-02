@@ -184,10 +184,14 @@ class IncrementalBuildTests(unittest.TestCase):
         external = self.root / "outside-update"
         external.mkdir()
         junction = root / "_internal/new"
-        script = "New-Item -ItemType Junction -Path '" + str(junction).replace("'", "''") + \
-                 "' -Target '" + str(external).replace("'", "''") + "' | Out-Null"
+        script = "try { New-Item -ItemType Junction -ErrorAction Stop -Path '" + str(junction).replace("'", "''") + \
+                 "' -Target '" + str(external).replace("'", "''") + "' | Out-Null } catch { " + \
+                 "$failure = $_.Exception; while ($null -ne $failure) { " + \
+                 "if (($failure -is [System.ComponentModel.Win32Exception] -and $failure.NativeErrorCode -eq 5) " + \
+                 "-or $failure -is [System.UnauthorizedAccessException]) { exit 5 }; " + \
+                 "$failure = $failure.InnerException }; throw }"
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True)
-        if (result.returncode and b"access is denied" in result.stderr.lower()
+        if ((result.returncode == 5 or (result.returncode and b"access is denied" in result.stderr.lower()))
                 and not junction.exists()):
             self.skipTest("Windows denied creation of the directory-junction test fixture")
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))

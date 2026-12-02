@@ -120,3 +120,16 @@ class QWeatherDefaultsTests(unittest.TestCase):
         config = self.profile()
         config["weather"].update(caiyun_app_secret="FICTIONAL-OLD-SECRET", api_key="FICTIONAL-OTHER-PROVIDER")
         self.assertEqual(prepare.extract_weather_defaults(config), self.profile())
+
+    def test_provider_migration_requires_an_explicit_profile_and_respects_opt_out(self):
+        profile = self.profile()
+        profile["weather"]["migrate_from"] = "caiyun"
+        self.assertEqual(validate_weather_defaults(profile), profile)
+        selected = {"provider": "caiyun", "caiyun_app_key": "OWN-CAIYUN-KEY"}
+        base = {"weather": {**selected, "qweather_api_key": "", "qweather_api_host": ""}}
+        changed = apply_weather_defaults(base, {"weather": selected}, profile)["weather"]
+        self.assertEqual(changed["provider"], "qweather")
+        self.assertEqual(changed["qweather_api_key"], "FICTIONAL-QWEATHER-KEY")
+        self.assertEqual(changed["caiyun_app_key"], "OWN-CAIYUN-KEY")
+        selected["use_bundled_defaults"] = False
+        self.assertEqual(apply_weather_defaults(base, {"weather": selected}, profile)["weather"]["provider"], "caiyun")
