@@ -84,9 +84,31 @@ class IncrementalBuildTests(unittest.TestCase):
                 update.validate_path(name)
 
     def test_private_bundle_is_rejected_before_hash_manifest_is_written(self):
-        self.write(self.target, "_internal/private_defaults.json", b"private-test-placeholder")
-        with self.assertRaisesRegex(ValueError, "Personal state"):
-            update.snapshot(self.target, "1.0.22")
+        for name in update.PRIVATE_DEFAULT_PATHS:
+            with self.subTest(name=name):
+                path = self.write(self.target, name, b"private-test-placeholder")
+                with self.assertRaisesRegex(ValueError, "Personal state"):
+                    update.snapshot(self.target, "1.0.22")
+                path.unlink()
+
+    def test_explicit_private_updates_reuse_defaults_without_recording_their_values(self):
+        for root in (self.base, self.target):
+            for name in update.PRIVATE_DEFAULT_PATHS:
+                self.write(root, name, b"FICTIONAL-PRIVATE-DEFAULT")
+        previous = update.snapshot(self.base, "1.0.21", allow_private=True)
+        current = update.snapshot(self.target, "1.0.22", allow_private=True)
+        with self.assertRaisesRegex(ValueError, "explicit --private"):
+            update.prepare_plan(previous, current, self.target, self.plan_dir)
+        plan = update.prepare_plan(previous, current, self.target, self.plan_dir, allow_private=True)
+        self.assertTrue(plan["private"])
+        self.assertFalse(update.PRIVATE_DEFAULT_PATHS.intersection(plan["changed"]))
+        output = self.root / "private-manifest.json"
+        update.save_manifest(previous, output, allow_private=True)
+        self.assertNotIn("FICTIONAL-PRIVATE-DEFAULT", output.read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):
+            update.validate_path("_internal/config.json", allow_private=True)
+        with self.assertRaisesRegex(ValueError, "cannot be mixed"):
+            update.prepare_plan(self.previous, current, self.target, self.plan_dir, allow_private=True)
 
     def test_invalid_hash_case_collision_and_downgrade_are_rejected(self):
         bad = copy.deepcopy(self.previous)

@@ -50,29 +50,30 @@ $version = [regex]::Match($versionText, '__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-
 if (-not $version) { throw 'Cannot read application version.' }
 $bundle = Join-Path $PSScriptRoot 'dist\Aisland'
 $manifestDir = Join-Path $PSScriptRoot 'dist\manifests'
+if (-not $WithoutPersonalDefaults) { $manifestDir = Join-Path $PSScriptRoot 'build\private-manifests' }
 $manifestTool = Join-Path $PSScriptRoot 'scripts\prepare_update.py'
+$manifestProfileArgs = @()
+if (-not $WithoutPersonalDefaults) { $manifestProfileArgs += '--private' }
 $targetManifest = Join-Path $manifestDir "Aisland-$version-x64.json"
 $baselineManifest = ''
-if ($WithoutPersonalDefaults -and !$TestInstaller -and !$SkipFreeze -and (Test-Path -LiteralPath $targetManifest)) {
+if (!$TestInstaller -and !$SkipFreeze -and (Test-Path -LiteralPath $targetManifest)) {
     throw 'This version is already published. Increase the version, or use -SkipFreeze to reuse its verified bundle.'
 }
-if ($UpdateFrom -and -not $WithoutPersonalDefaults) {
-    throw 'Incremental releases require -WithoutPersonalDefaults.'
-}
 if ($UpdateFrom -and $FullOnly) { throw 'Use either -UpdateFrom or -FullOnly.' }
-if ($WithoutPersonalDefaults -and -not $FullOnly) {
+if (-not $FullOnly) {
     if ($UpdateFrom) {
         $baselineManifest = (Resolve-Path -LiteralPath $UpdateFrom).ProviderPath
     } else {
         # Hash the published bundle BEFORE freezing overwrites it. Keep only the
         # small manifest, rather than a second copy of the models and runtime.
         $previousExe = Join-Path $bundle 'Aisland.exe'
-        if ((Test-Path -LiteralPath $previousExe) -and
-            -not (Test-Path -LiteralPath (Join-Path $bundle '_internal\private_defaults.json'))) {
+        $previousPrivate = (Test-Path -LiteralPath (Join-Path $bundle '_internal\private_defaults.json')) -or
+            (Test-Path -LiteralPath (Join-Path $bundle '_internal\private_weather_defaults.json'))
+        if ((Test-Path -LiteralPath $previousExe) -and ($previousPrivate -eq (-not $WithoutPersonalDefaults))) {
             $previousVersion = (Get-Item -LiteralPath $previousExe).VersionInfo.ProductVersion
             if ($previousVersion -and ([version]$previousVersion -lt [version]$version)) {
                 $baselineManifest = Join-Path $manifestDir "Aisland-$previousVersion-x64.json"
-                & $pythonPath -S $manifestTool --bundle $bundle --version $previousVersion --output $baselineManifest
+                & $pythonPath -S $manifestTool --bundle $bundle --version $previousVersion --output $baselineManifest @manifestProfileArgs
                 if ($LASTEXITCODE -ne 0) { throw 'Previous release manifest failed.' }
             }
         }
@@ -113,9 +114,9 @@ else { $verifyArgs += @('--personal-defaults', (Join-Path $PSScriptRoot 'build\p
 if ($IncludeWeatherDefaults) { $verifyArgs += @('--weather-defaults', (Join-Path $PSScriptRoot 'build\personal-defaults\private_weather_defaults.json')) }
 & $pythonPath @verifyArgs
 if ($LASTEXITCODE -ne 0) { throw 'Frozen application verification failed.' }
-if ($WithoutPersonalDefaults -and !$TestInstaller -and (Test-Path -LiteralPath $targetManifest)) {
+if (!$TestInstaller -and (Test-Path -LiteralPath $targetManifest)) {
     # Reject a changed bundle before overwriting any installer for this version.
-    & $pythonPath -S $manifestTool --bundle $bundle --version $version --output $targetManifest
+    & $pythonPath -S $manifestTool --bundle $bundle --version $version --output $targetManifest @manifestProfileArgs
     if ($LASTEXITCODE -ne 0) { throw 'Published release files differ; use a new version.' }
 }
 $nativeStage = Join-Path $PSScriptRoot ('build\native-installers\' + [guid]::NewGuid().ToString('N'))
@@ -141,7 +142,7 @@ try {
     $releasePaths = @($setupPath)
     if ($baselineManifest) {
         $updateStage = Join-Path $nativeStage 'update'
-        & $pythonPath -S $manifestTool --bundle $bundle --version $version --base $baselineManifest --output $updateStage
+        & $pythonPath -S $manifestTool --bundle $bundle --version $version --base $baselineManifest --output $updateStage @manifestProfileArgs
         if ($LASTEXITCODE -ne 0) { throw 'Incremental file plan failed.' }
         $plan = Get-Content -Raw -LiteralPath (Join-Path $updateStage 'plan.json') | ConvertFrom-Json
         $updateArgs = $compilerArgs + @('/DIncrementalUpdate=1', "/DUpdateBaseVersion=$($plan.base_version)",
@@ -157,8 +158,8 @@ try {
         Set-ReleaseIntegrity $updatePath
         $releasePaths += $updatePath
     }
-    if ($WithoutPersonalDefaults -and !$TestInstaller) {
-        & $pythonPath -S $manifestTool --bundle $bundle --version $version --output $targetManifest
+    if (!$TestInstaller) {
+        & $pythonPath -S $manifestTool --bundle $bundle --version $version --output $targetManifest @manifestProfileArgs
         if ($LASTEXITCODE -ne 0) { throw 'New release manifest failed.' }
     }
 } finally {

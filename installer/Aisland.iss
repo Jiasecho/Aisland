@@ -44,7 +44,8 @@ DefaultGroupName={#ProductName}
 PrivilegesRequired=lowest
 #else
 PrivilegesRequired=admin
-AppMutex=Local\Aisland.App,Local\Wisland.App
+; Let Restart Manager coordinate a running upgrade instead of blocking Setup
+; before it can scan the installed files. Uninstall retains its own mutex check.
 #endif
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -125,13 +126,15 @@ Name: "{autoprograms}\{#ProductName}\{#ProductName}"; Filename: "{app}\Aisland.e
 #endif
 
 [Run]
-Filename: "{app}\Aisland.exe"; Description: "启动 {#ProductName}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchApplication
+Filename: "{app}\Aisland.exe"; Description: "重新启动 {#ProductName}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: CanOfferRestart
+Filename: "{app}\Aisland.exe"; Description: "启动 {#ProductName}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanOfferFreshLaunch
 
 [Code]
 var
   MigrationFailed: Boolean;
   PendingTranslationInstall: String;
   StagedTranslationDefaults: String;
+  ApplicationWasRunning: Boolean;
 
 function CoCreateGuid(var Value: TGUID): Integer;
   external 'CoCreateGuid@ole32.dll stdcall';
@@ -179,6 +182,16 @@ function HasAislandInstallMarker: Boolean;
 begin
   Result := HasLegacyInstallMarker or
     (FileExists(ExpandConstant('{app}\Aisland.exe')) and MatchesInstallMarker('aisland-install.marker'));
+end;
+
+procedure RegisterExtraCloseApplicationsResources;
+begin
+  { The application EXE is already registered by Files/InstallDelete. Remember
+    its pre-shutdown state once the selected directory has been validated. }
+  if HasAislandInstallMarker then begin
+    ApplicationWasRunning := ApplicationWasRunning or
+      CheckForMutexes('Local\Aisland.App,Local\Wisland.App');
+  end;
 end;
 
 #ifdef IncrementalUpdate
@@ -284,8 +297,15 @@ var
   ResultCode: Integer;
   Started: Boolean;
 begin
-  if CurStep = ssInstall then
+  if CurStep = ssInstall then begin
+#ifndef InstallerTestMode
+    { Restart Manager has already had its opportunity to close the application.
+      Never start deleting/replacing files while the app is still running. }
+    if CheckForMutexes('Local\Aisland.App,Local\Wisland.App') then
+      RaiseException('Aisland 尚未完成退出，安装已停止，原有文件保持不变。请稍候重试安装。');
+#endif
     PrepareTranslationInstall;
+  end;
   if CurStep <> ssPostInstall then
     Exit;
   if (PendingTranslationInstall <> '') and
@@ -332,6 +352,16 @@ begin
   Result := (not MigrationFailed) and
     (ExpandConstant('{param:RESTRICTEDSTART|0}') <> '1') and
     (ExpandConstant('{param:NORUN|0}') <> '1');
+end;
+
+function CanOfferRestart: Boolean;
+begin
+  Result := ApplicationWasRunning and CanLaunchApplication;
+end;
+
+function CanOfferFreshLaunch: Boolean;
+begin
+  Result := (not ApplicationWasRunning) and CanLaunchApplication;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

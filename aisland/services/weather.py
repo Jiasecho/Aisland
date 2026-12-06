@@ -588,7 +588,7 @@ class WeatherService(QtCore.QObject):
         parse_qweather(current)  # Bad current data must not trigger two extra forecast calls.
         forecasts, failures = {}, []
         retryable = False
-        for kind, extra in (("hourly", {"hours": 24}), ("daily", {"days": 3})):
+        for kind, extra in (("hourly", {"hours": 24}), ("daily", {"days": 5})):
             if self._request_stop().is_set():
                 break
             try:

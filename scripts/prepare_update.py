@@ -18,7 +18,10 @@ def version_tuple(value: str) -> tuple[int, ...]:
     return result
 
 
-def validate_path(value: str) -> str:
+PRIVATE_DEFAULT_PATHS = {"_internal/private_defaults.json", "_internal/private_weather_defaults.json"}
+
+
+def validate_path(value: str, *, allow_private: bool = False) -> str:
     if not isinstance(value, str) or not value or re.search(r'[\\:*?"<>|{}\x00-\x1f]', value):
         raise ValueError("Unsafe release path")
     parts = value.split("/")
@@ -30,23 +33,31 @@ def validate_path(value: str) -> str:
     lowered = value.casefold()
     if lowered != "aisland.exe" and not lowered.startswith("_internal/"):
         raise ValueError("Only packaged application files may be updated")
-    if lowered in ("_internal/config.json", "_internal/private_defaults.json", "_internal/data",
+    if lowered in PRIVATE_DEFAULT_PATHS:
+        if not allow_private:
+            raise ValueError("Personal state is not a public release resource")
+        return value
+    if lowered in ("_internal/config.json", "_internal/data",
                     "_internal/models/dict") or \
             lowered.startswith(("_internal/data/", "_internal/models/dict/")):
         raise ValueError("Personal state is not a public release resource")
     return value
 
 
-def validate_manifest(data: dict) -> dict:
+def validate_manifest(data: dict, *, allow_private: bool = False) -> dict:
     if not isinstance(data, dict) or data.get("schema") != 1 or data.get("platform") != "win-x64":
         raise ValueError("Unsupported release manifest")
     version_tuple(data.get("version", ""))
+    if "private" in data and data["private"] is not True:
+        raise ValueError("Invalid private release marker")
+    if data.get("private") and not allow_private:
+        raise ValueError("Private release manifest requires explicit --private")
     files = data.get("files")
     if not isinstance(files, dict) or "Aisland.exe" not in files:
         raise ValueError("Application executable missing from manifest")
     names = set()
     for name, entry in files.items():
-        key = validate_path(name).casefold()
+        key = validate_path(name, allow_private=bool(data.get("private") and allow_private)).casefold()
         if key in names:
             raise ValueError("Case-insensitive release path collision")
         names.add(key)
@@ -59,7 +70,7 @@ def validate_manifest(data: dict) -> dict:
     return data
 
 
-def snapshot(bundle: Path, version: str) -> dict:
+def snapshot(bundle: Path, version: str, *, allow_private: bool = False) -> dict:
     version_tuple(version)
     files = {}
     pending = [bundle.absolute()]
@@ -71,16 +82,18 @@ def snapshot(bundle: Path, version: str) -> dict:
         if path.is_dir():
             pending.extend(path.iterdir())
         elif path.is_file():
-            name = validate_path(path.relative_to(bundle.absolute()).as_posix())
+            name = validate_path(path.relative_to(bundle.absolute()).as_posix(), allow_private=allow_private)
             with path.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             files[name] = {"size": info.st_size, "sha256": digest}
-    return validate_manifest({"schema": 1, "platform": "win-x64", "version": version,
-                              "files": dict(sorted(files.items()))})
+    data = {"schema": 1, "platform": "win-x64", "version": version, "files": dict(sorted(files.items()))}
+    if allow_private:
+        data["private"] = True
+    return validate_manifest(data, allow_private=allow_private)
 
 
-def save_manifest(data: dict, output: Path) -> None:
-    validate_manifest(data)
+def save_manifest(data: dict, output: Path, *, allow_private: bool = False) -> None:
+    validate_manifest(data, allow_private=allow_private)
     if output.exists():
         if json.loads(output.read_text(encoding="utf-8")) != data:
             raise ValueError("This version already has a different published manifest; use a new version")
@@ -91,9 +104,11 @@ def save_manifest(data: dict, output: Path) -> None:
     temporary.replace(output)
 
 
-def prepare_plan(base: dict, current: dict, bundle: Path, output: Path) -> dict:
-    validate_manifest(base)
-    validate_manifest(current)
+def prepare_plan(base: dict, current: dict, bundle: Path, output: Path, *, allow_private: bool = False) -> dict:
+    validate_manifest(base, allow_private=allow_private)
+    validate_manifest(current, allow_private=allow_private)
+    if bool(base.get("private")) != bool(current.get("private")):
+        raise ValueError("Private and public release profiles cannot be mixed")
     if version_tuple(base["version"]) >= version_tuple(current["version"]):
         raise ValueError("An incremental update requires an older base version")
     previous = {name.casefold(): (name, entry) for name, entry in base["files"].items()}
@@ -128,6 +143,8 @@ def prepare_plan(base: dict, current: dict, bundle: Path, output: Path) -> dict:
             "changed_bytes": sum(current["files"][name]["size"] for name in changed),
             "reused_bytes": sum(entry["size"] for key, (_, entry) in following.items()
                                 if key in previous and previous[key][1] == entry)}
+    if current.get("private"):
+        plan["private"] = True
     (output / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     return plan
 
@@ -138,14 +155,15 @@ def main() -> int:
     parser.add_argument("--version", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--base", type=Path)
+    parser.add_argument("--private", action="store_true", help="Explicitly permit self-use credential resources; never publish the resulting installer")
     options = parser.parse_args()
-    current = snapshot(options.bundle, options.version)
+    current = snapshot(options.bundle, options.version, allow_private=options.private)
     if options.base:
         base = json.loads(options.base.read_text(encoding="utf-8"))
-        plan = prepare_plan(base, current, options.bundle, options.output)
+        plan = prepare_plan(base, current, options.bundle, options.output, allow_private=options.private)
         print(json.dumps({key: value for key, value in plan.items() if key not in ("changed", "removed")}))
     else:
-        save_manifest(current, options.output)
+        save_manifest(current, options.output, allow_private=options.private)
         print(json.dumps({"version": current["version"], "files": len(current["files"]),
                           "manifest": str(options.output)}))
     return 0

@@ -1,4 +1,6 @@
 """Only in-memory HTTP transport and synthetic weather; never contacts an API."""
+import copy
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -63,6 +65,30 @@ class QWeatherIntegrationTests(unittest.TestCase):
             self.assertEqual(request.url.params["localTime"], "true")
         self.service._fill_daily.assert_not_called()
         self.service._geocode.assert_not_called()
+
+    def test_five_days_are_requested_and_all_five_reach_the_weather_page(self):
+        days = []
+        for index in range(5):
+            row = copy.deepcopy(DAILY["days"][0])
+            row["forecastStartTime"] = (datetime.fromtimestamp(NOW, timezone.utc) +
+                                         timedelta(days=index)).isoformat()
+            row["temperatureMax"]["value"] = 8 + index
+            days.append(row)
+
+        def handler(request):
+            if "/daily/" in request.url.path:
+                self.assertEqual(request.url.params["days"], "5")
+                return httpx.Response(200, json={"days": days})
+            return self.default_handler(request)
+
+        self.handler = handler
+        result = self.service._fetch_one(OPTIONS, CITY)
+        self.assertEqual(len(result["daily"]), 5)
+        self.assertEqual(result["daily"][-1]["date"], "2026-12-06")
+        page = WeatherPage(SimpleNamespace(weather=self.service))
+        page.set_cities([result])
+        self.assertEqual(len(page.daily.items), 5)
+        page.deleteLater()
 
     def test_city_lookup_uses_qweather_and_successful_coordinates_are_cached(self):
         city = {"name": "合肥"}
