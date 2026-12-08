@@ -63,23 +63,30 @@ class AppHoverChecks(unittest.TestCase):
             self.assertTrue(view.island.expanded)
 
     def hover(self, island):
-        self.position = (island.body.center() + QtCore.QPointF(island._win_origin)).toPoint()
+        self.position = (island._app_wake_rect().center().toPoint() if island._app_hidden else
+                         (island.body.center() + QtCore.QPointF(island._win_origin)).toPoint())
+        self.displays.update_layer()
         island._hover_since = time.monotonic() - 1
         island._poll_hover()
         settle(island)
+        self.displays.update_layer()
 
     def leave(self, island):
         self.position = QtCore.QPoint(10000, 10000)
         island._out_since = time.monotonic() - 1
         island._poll_hover()
         settle(island)
+        self.displays.update_layer()
 
     def test_maximized_screen_collapses_without_changing_other_screen_or_saved_mode(self):
         self.expand_both_always()
         self.cover_main()
         self.assertFalse(self.main.island.expanded)
         self.assertTrue(self.side.island.expanded)
-        self.assertTrue(self.main.island.isVisible())
+        self.assertFalse(self.main.island.isVisible())
+        self.assertTrue(self.main.island._app_hidden)
+        self.assertFalse(self.main.island.timer.isActive())
+        self.assertFalse(self.main.island.poll.isActive())
         self.assertFalse(self.main.island._fs_hidden)
         self.assertEqual(cfg.get("island.expand_mode"), "always")
 
@@ -95,6 +102,66 @@ class AppHoverChecks(unittest.TestCase):
         island.locks.add("pin")
         self.leave(island)
         self.assertFalse(island.expanded)
+        self.assertFalse(island.isVisible())
+
+    def test_hidden_dock_does_not_wake_for_notifications_or_old_expanded_area(self):
+        self.expand_both_always()
+        island = self.main.island
+        old_body = island.body.translated(QtCore.QPointF(island._win_origin))
+        self.cover_main()
+        self.assertTrue(island._app_hidden)
+        hot_zone = island._app_wake_rect()
+        self.position = QtCore.QPoint(round(old_body.right() - 8), round(old_body.bottom() - 8))
+        self.assertFalse(island._app_wake_rect().contains(QtCore.QPointF(self.position)))
+        island.activity({"type": "test", "title": "fixture notification"}, 3)
+        self.assertEqual(island._app_wake_rect(), hot_zone)
+        self.displays.update_layer()
+        self.assertTrue(island._app_hidden)
+        self.assertFalse(island.isVisible())
+        with patch.object(island.backdrop, "request") as capture:
+            island._request_backdrop()
+            capture.assert_not_called()
+
+    def test_hidden_secondary_display_has_its_own_hot_zone_and_hotkey_destination(self):
+        self.expand_both_always()
+        self.covered = frozenset({self.side.island.scr.geometry().topLeft().toTuple()})
+        self.displays.update_layer()
+        self.assertTrue(self.side.island._app_hidden)
+        self.assertTrue(self.main.island.isVisible())
+        self.position = self.side.island._app_wake_rect().center().toPoint()
+        self.assertIs(self.displays.active_view(), self.side)
+        self.displays.update_layer()
+        self.assertFalse(self.side.island._app_hidden)
+        self.assertTrue(self.side.island.expanded)
+        self.assertTrue(self.main.island.expanded)
+
+    def test_explicit_page_action_can_reveal_a_hidden_island(self):
+        self.cover_main()
+        island = self.main.island
+        self.assertTrue(island._app_hidden)
+        island.expand("set")
+        self.assertTrue(island.expanded)
+        self.assertTrue(island.isVisible())
+
+    def test_hot_zone_follows_all_four_docked_edges_on_the_secondary_screen(self):
+        island = self.side.island
+        original_edge = island.edge
+        self.covered = frozenset({island.scr.geometry().topLeft().toTuple()})
+        self.displays.update_layer()
+        try:
+            for edge in ("top", "bottom", "left", "right"):
+                island.edge = edge
+                island._update_geometry()
+                self.assertTrue(island._app_hidden)
+                self.position = island._app_wake_rect().center().toPoint()
+                self.displays.update_layer()
+                self.assertFalse(island._app_hidden, edge)
+                self.assertTrue(island.expanded, edge)
+                self.leave(island)
+                self.assertTrue(island._app_hidden, edge)
+        finally:
+            island.edge = original_edge
+            island._update_geometry()
 
     def test_restoring_the_app_restores_always_mode(self):
         self.expand_both_always()

@@ -294,6 +294,8 @@ class Island(QtWidgets.QWidget):
         self._press: QtCore.QPointF | None = None
         self._fs_hidden = False
         self._app_hover_only = False
+        self._app_hidden = False
+        self._app_wake_size = None
         self._prev_fg = None
         self._registered_hotkeys: dict[int, str] = {}
         self._rhook = _RightClickHook(self)
@@ -486,8 +488,13 @@ class Island(QtWidgets.QWidget):
     def expand(self, page: str | None = None):
         if self.mode != "anchored" or self._fs_hidden:
             return
-        if self._app_hover_only and page is None and not self._inside(QtGui.QCursor.pos()):
-            return
+        if self._app_hover_only and page is None:
+            point = QtGui.QCursor.pos()
+            over = self._app_wake_rect().contains(QtCore.QPointF(point)) if self._app_hidden else self._inside(point)
+            if not over:
+                return
+        if self._app_hidden:
+            self._set_app_hidden(False)
         self.wake_oled()
         if not self.expanded:
             # 打开时停留在上次收起前的页面（热键 / 托盘等指定了页面的除外）
@@ -648,14 +655,14 @@ class Island(QtWidgets.QWidget):
 
     # ================================================================ 每帧
     def _kick(self):
-        if self._fs_hidden or self._oled_hidden or self._closing:
+        if self._fs_hidden or self._oled_hidden or self._app_hidden or self._closing:
             return
         if not self.timer.isActive():
             self._last = time.perf_counter()
             self.timer.start()
 
     def _needs_frames(self) -> bool:
-        if self._fs_hidden or self._oled_hidden or self._closing:
+        if self._fs_hidden or self._oled_hidden or self._app_hidden or self._closing:
             return False
         if not self._oled_dim.rest:
             return True
@@ -1030,7 +1037,7 @@ class Island(QtWidgets.QWidget):
             lay.addWidget(self.stack, 1)
 
     def _request_backdrop(self):
-        if self._fs_hidden or self._oled_hidden or self._closing:
+        if self._fs_hidden or self._oled_hidden or self._app_hidden or self._closing:
             return
         moving = self.mode != "anchored" or not (self.sw.rest and self.sh.rest)
         if self.mode == "anchored":
@@ -1068,7 +1075,7 @@ class Island(QtWidgets.QWidget):
 
     def _on_backdrop(self, changed: bool):
         palette = theme_for(self)
-        if not self._fs_hidden and not self._oled_hidden:
+        if not self._fs_hidden and not self._oled_hidden and not self._app_hidden:
             palette.feed_backdrop(self.backdrop.luminance, self.backdrop.rgb)
         if not changed:
             return
@@ -1194,7 +1201,7 @@ class Island(QtWidgets.QWidget):
         if "focus" in self.locks and user32.GetForegroundWindow() != int(self.winId()):
             self._prev_fg = None
             self.release_focus()
-        if self._fs_hidden or self._oled_hidden or self.mode != "anchored":
+        if self._fs_hidden or self._oled_hidden or self._app_hidden or self.mode != "anchored":
             self._hover_since = self._out_since = None
             return
         inside = self._inside(QtGui.QCursor.pos())
@@ -1393,9 +1400,50 @@ class Island(QtWidgets.QWidget):
         self._app_hover_only = on
         self._hover_since = self._out_since = None
         if not on:
+            self._set_app_hidden(False)
             self.apply_expand_mode()
         elif self.mode == "anchored" and not self._inside(QtGui.QCursor.pos()) and not self.locks - {"pin"}:
             self.collapse()
+
+    def _app_wake_rect(self):
+        """Stable dock hot zone, independent of the last expanded frame."""
+        width, height = self._app_wake_size or self.compact.size_hint()
+        center = self._center_on_edge(self.edge, self._anchor_along(width, height), 0, width, height)
+        return QtCore.QRectF(center.x() - width / 2, center.y() - height / 2,
+                             width, height).adjusted(-4, -4, 4, 4)
+
+    def _set_app_hidden(self, hidden: bool):
+        if hidden == self._app_hidden:
+            return
+        self._app_wake_size = self.compact.size_hint() if hidden else None
+        self._app_hidden = hidden
+        if hidden and not self.expanded and self.mode == "anchored":
+            # A hidden panel has no animation frames. Freeze a compact shape so
+            # restoring visibility cannot flash a stale expanded glass surface.
+            width, height = self._app_wake_size
+            self.sw.snap(width)
+            self.sh.snap(height)
+            self.compact_a.snap(1)
+            self.poke.snap(0)
+            self._update_geometry()
+        self._sync_visibility()
+
+    def update_app_visibility(self):
+        """The existing display timer can wake this window while it is hidden."""
+        if self._closing or not self._app_hover_only:
+            return
+        point = QtGui.QCursor.pos()
+        over_dock = self._app_wake_rect().contains(QtCore.QPointF(point))
+        interacting = self.mode != "anchored" or bool(self.locks - {"pin"})
+        if self._app_hidden:
+            if over_dock or interacting:
+                self._set_app_hidden(False)
+                self.wake_oled()
+                if (over_dock and self.expand_mode() != "never" and not self.passthrough()
+                        and not user32.GetAsyncKeyState(0x01) & 0x8000):
+                    self.expand()
+        elif not self.expanded and not interacting and not over_dock and not self._inside(point):
+            self._set_app_hidden(True)
 
     def set_pinned(self, on: bool):
         self.set_expand_mode("always" if on else "hover")
@@ -1522,7 +1570,7 @@ class Island(QtWidgets.QWidget):
     def _sync_visibility(self):
         if self._closing:
             return
-        if self._fs_hidden or self._oled_hidden:
+        if self._fs_hidden or self._oled_hidden or self._app_hidden:
             # 隐藏期间不再需要任何帧：停掉动画、悬停轮询和毛玻璃截屏
             self.timer.stop()
             self.poll.stop()

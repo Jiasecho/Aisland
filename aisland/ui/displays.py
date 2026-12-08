@@ -105,7 +105,8 @@ class DisplayIslands(QtCore.QObject):
         def available(view):
             island = view.island
             return (getattr(island, "_fs_hidden", False) is not True
-                    and (island.isVisible() or getattr(island, "_oled_hidden", False) is True))
+                    and (island.isVisible() or getattr(island, "_oled_hidden", False) is True
+                         or getattr(island, "_app_hidden", False) is True))
 
         if view is not None and isValid(screen) and available(view):
             return view
@@ -210,8 +211,9 @@ class DisplayIslands(QtCore.QObject):
             island = view.island
             island.set_app_hover_only(_origin(screen) in covering_monitors)
             island.set_fullscreen_hidden(False)
+            island.update_app_visibility()
             island.update_oled()
-            if may_raise and "lookup" not in island.locks:
+            if may_raise and "lookup" not in island.locks and island.isVisible():
                 self.ctx.windows.ensure_topmost(int(island.winId()))
 
     def close(self):
