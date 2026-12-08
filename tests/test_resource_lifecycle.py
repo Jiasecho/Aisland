@@ -42,5 +42,8 @@ class ResourceLifecycleTests(unittest.TestCase):
     def test_real_display_window_lifecycle(self):
         self.run_child("_display_lifecycle_child.py", dual_screen=True)
 
+    def test_covering_apps_temporarily_require_hover_per_screen(self):
+        self.run_child("_app_hover_child.py", dual_screen=True)
+
     def test_settings_actions_and_navigation(self):
         self.run_child("_settings_child.py", dual_screen=True)

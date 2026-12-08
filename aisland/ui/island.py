@@ -293,6 +293,7 @@ class Island(QtWidgets.QWidget):
         self._out_since = None
         self._press: QtCore.QPointF | None = None
         self._fs_hidden = False
+        self._app_hover_only = False
         self._prev_fg = None
         self._registered_hotkeys: dict[int, str] = {}
         self._rhook = _RightClickHook(self)
@@ -484,6 +485,8 @@ class Island(QtWidgets.QWidget):
 
     def expand(self, page: str | None = None):
         if self.mode != "anchored" or self._fs_hidden:
+            return
+        if self._app_hover_only and page is None and not self._inside(QtGui.QCursor.pos()):
             return
         self.wake_oled()
         if not self.expanded:
@@ -1242,7 +1245,8 @@ class Island(QtWidgets.QWidget):
         else:
             self._hover_since = None
             if self.expanded:
-                if self.locks or self.pinned():
+                locks = self.locks - {"pin"} if self._app_hover_only else self.locks
+                if locks or self.pinned():
                     self._out_since = None
                     return
                 if self._out_since is None:
@@ -1370,16 +1374,28 @@ class Island(QtWidgets.QWidget):
 
     def apply_expand_mode(self):
         mode = self.expand_mode()
-        if mode == "always":
+        if mode == "always" and not self._app_hover_only:
             self.expand()
-        elif mode == "never":
+        elif mode == "never" or self._app_hover_only:
             # 不立即收起：鼠标离开灵动岛后才收起（之后悬停 / 单击都不再展开）
             self.locks.discard("pin")
             if not self._inside(QtGui.QCursor.pos()):
                 self.collapse()
 
     def pinned(self) -> bool:
-        return self.expand_mode() == "always"
+        return self.expand_mode() == "always" and not self._app_hover_only
+
+    def set_app_hover_only(self, on: bool):
+        """Temporarily override always-expanded on this display, without saving."""
+        on = bool(on)
+        if on == self._app_hover_only:
+            return
+        self._app_hover_only = on
+        self._hover_since = self._out_since = None
+        if not on:
+            self.apply_expand_mode()
+        elif self.mode == "anchored" and not self._inside(QtGui.QCursor.pos()) and not self.locks - {"pin"}:
+            self.collapse()
 
     def set_pinned(self, on: bool):
         self.set_expand_mode("always" if on else "hover")

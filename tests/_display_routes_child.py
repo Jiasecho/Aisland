@@ -188,7 +188,7 @@ class DisplayChecks(unittest.TestCase):
         ctx = SimpleNamespace(media=SimpleNamespace(playback_apps=(frozenset({"chrome"}), frozenset()),
                                                    state={"app_id": "Chrome", "title": "Clip"}),
                               windows=Mock())
-        ctx.windows.foreground_fullscreen_video_monitor.return_value = SIDE
+        ctx.windows.covering_app_monitors.return_value = frozenset({SIDE})
 
         def view_for(screen):
             island = Mock(scr=screen, compact=CompactView(), expanded=False, locks=set())
@@ -203,7 +203,9 @@ class DisplayChecks(unittest.TestCase):
         side.island.set_native_listener.assert_not_called()
         displays.update_layer()
         main.island.set_fullscreen_hidden.assert_called_with(False)
-        side.island.set_fullscreen_hidden.assert_called_with(True)
+        side.island.set_fullscreen_hidden.assert_called_with(False)
+        main.island.set_app_hover_only.assert_called_with(False)
+        side.island.set_app_hover_only.assert_called_with(True)
 
         with patch("aisland.ui.displays.bg.run_bg", return_value=object()) as scan:
             displays.set_listening(True)
@@ -213,6 +215,7 @@ class DisplayChecks(unittest.TestCase):
             scan.assert_called_once()
             scan.call_args.kwargs["on_done"](SIDE)
             side.island.set_fullscreen_hidden.assert_called_with(False)
+            side.island.set_app_hover_only.assert_called_with(True)
             self.assertFalse(main.island.compact.sub_on)
             self.assertEqual(side.island.compact.sub_zh, "实时字幕")
             main.pages["trans"].set_live_display.assert_called_with(False)
@@ -224,6 +227,56 @@ class DisplayChecks(unittest.TestCase):
             displays.set_listening(False)
             self.assertFalse(main.island.compact.sub_on)
             self.assertIsNone(displays.caption)
+
+    def test_covering_apps_include_maximized_and_fullscreen_on_each_display(self):
+        win = system.WindowService()
+        foreground = [1]
+        monitors = {1: wintypes.RECT(0, 0, 2880, 1920), 2: wintypes.RECT(-2560, 319, 0, 1919)}
+        rects = {1: wintypes.RECT(-8, -8, 2888, 1870), 2: monitors[2],
+                 3: wintypes.RECT(10, 10, 600, 500), 4: monitors[1], 5: monitors[1],
+                 6: monitors[1], 7: monitors[1], 8: monitors[1]}
+        styles = {1: system.WS_MAXIMIZE}
+        minimized, hidden, cloaked = set(), set(), set()
+
+        def get_rect(hwnd, output):
+            rect = rects[hwnd]
+            output._obj.left, output._obj.top = rect.left, rect.top
+            output._obj.right, output._obj.bottom = rect.right, rect.bottom
+            return True
+
+        def get_monitor(handle, output):
+            output._obj.rcMonitor = monitors[handle]
+            return True
+
+        def enum_windows(callback, _param):
+            for hwnd in range(1, 9):
+                callback(hwnd, 0)
+
+        native = SimpleNamespace(GetForegroundWindow=lambda: foreground[0], EnumWindows=enum_windows,
+            IsWindowVisible=lambda hwnd: hwnd not in hidden, IsIconic=lambda hwnd: hwnd in minimized,
+            MonitorFromWindow=lambda hwnd, _flag: 2 if hwnd == 2 else 1,
+            GetWindowRect=get_rect, GetMonitorInfoW=get_monitor,
+            GetWindowLongPtrW=lambda hwnd, _flag: styles.get(hwnd, 0))
+        classes = {7: "Progman", 8: "Shell_TrayWnd", 99: "Progman"}
+        hidden.add(4)
+        minimized.add(5)
+        cloaked.add(6)
+        with (patch.object(system, "_u32", native),
+              patch.object(system, "_pid", side_effect=lambda hwnd: win._own_pid if hwnd == 8 else 1000 + hwnd),
+              patch.object(system, "_class", side_effect=lambda hwnd: classes.get(hwnd, "Application")),
+              patch.object(system, "_cloaked", side_effect=lambda hwnd: hwnd in cloaked),
+              patch.object(system, "_WNDENUMPROC", side_effect=lambda callback: callback)):
+            self.assertEqual(win.covering_app_monitors(), {(0, 0), (-2560, 319)})
+            # Focusing our island must not remove the app behind it from policy.
+            foreground[0] = 8
+            self.assertEqual(win.covering_app_monitors(), {(0, 0), (-2560, 319)})
+            minimized.add(1)
+            hidden.add(2)
+            self.assertEqual(win.covering_app_monitors(), set())
+            minimized.clear()
+            hidden.clear()
+            foreground[0] = 99
+            self.assertEqual(win.covering_app_monitors(), set())
 
     def test_dual_screen_idle_views_follow_pointer_and_single_screen_cycles(self):
         screens = AppStub()
@@ -259,6 +312,7 @@ class DisplayChecks(unittest.TestCase):
         screens.side.geometry = lambda: QtCore.QRect(*SIDE, 2048, 1280)
         ctx = SimpleNamespace(media=SimpleNamespace(playback_apps=(frozenset(), frozenset())),
                               windows=Mock())
+        ctx.windows.covering_app_monitors.return_value = frozenset()
 
         def view_for(screen):
             island = Mock(scr=screen, compact=CompactView(), expanded=False, locks=set())

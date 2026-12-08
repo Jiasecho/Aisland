@@ -425,7 +425,7 @@ def chromium_renderer_windows(hwnd: int) -> list[int]:
 
 
 class WindowService(QtCore.QObject):
-    """窗口唤回、原生置顶和全屏视频检测。"""
+    """窗口唤回、原生置顶和每屏全屏/最大化应用检测。"""
 
     notice = QtCore.Signal(str)
 
@@ -705,6 +705,41 @@ class WindowService(QtCore.QObject):
             title_matches = window_title == media_title or window_title.startswith(
                 tuple(media_title + suffix for suffix in (" - ", " — ", " – ", "_", " | ", "｜")))
         return _VideoWindow(hwnd, (m.left, m.top), matched, fullscreen, title_matches)
+
+    def covering_app_monitors(self) -> frozenset[tuple[int, int]]:
+        """Visible covering apps, including inactive windows on another display.
+
+        No process discovery, media session, window activation or user state is
+        needed. Ignore our own windows so focusing an input never toggles the
+        policy. Explicit Show Desktop restores normal desktop behavior.
+        """
+        foreground = _u32.GetForegroundWindow()
+        if foreground and _class(foreground) in {"Progman", "WorkerW"}:
+            return frozenset()
+        monitors = set()
+
+        def visit(hwnd, _param):
+            if not _u32.IsWindowVisible(hwnd) or _u32.IsIconic(hwnd):
+                return True
+            pid = _pid(hwnd)
+            if not pid or pid == self._own_pid or _class(hwnd) in _SHELL_CLASSES:
+                return True
+            monitor = _u32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL)
+            rect, info = W.RECT(), _MONITORINFO()
+            info.cbSize = ctypes.sizeof(info)
+            if (not monitor or not _u32.GetWindowRect(hwnd, ctypes.byref(rect))
+                    or not _u32.GetMonitorInfoW(monitor, ctypes.byref(info))):
+                return True
+            full = info.rcMonitor
+            maximized = bool(_u32.GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_MAXIMIZE)
+            fullscreen = (rect.left <= full.left and rect.top <= full.top
+                          and rect.right >= full.right and rect.bottom >= full.bottom)
+            if (maximized or fullscreen) and not _cloaked(hwnd):
+                monitors.add((full.left, full.top))
+            return True
+
+        _u32.EnumWindows(_WNDENUMPROC(visit), 0)
+        return frozenset(monitors)
 
     def foreground_fullscreen_video_monitor(self, video_apps: frozenset[str]) -> tuple[int, int] | None:
         if not video_apps:

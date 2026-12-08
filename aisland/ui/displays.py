@@ -201,19 +201,17 @@ class DisplayIslands(QtCore.QObject):
         self._discard_invalid_screens()
         self.update_idle_views()
         playing, videos = self.ctx.media.playback_apps
-        hidden_monitor = None
         if self._listening:
             # Some browsers publish video playback as a generic music session.
             self._scan_playback(videos or playing)
-        else:
-            hidden_monitor = self.ctx.windows.foreground_fullscreen_video_monitor(videos)
+        covering_monitors = self.ctx.windows.covering_app_monitors()
         may_raise = not (self.app.activeModalWidget() or self.app.activePopupWidget())
         for screen, view in self.views.items():
             island = view.island
-            hidden = _origin(screen) == hidden_monitor
-            island.set_fullscreen_hidden(hidden)
+            island.set_app_hover_only(_origin(screen) in covering_monitors)
+            island.set_fullscreen_hidden(False)
             island.update_oled()
-            if not hidden and may_raise and "lookup" not in island.locks:
+            if may_raise and "lookup" not in island.locks:
                 self.ctx.windows.ensure_topmost(int(island.winId()))
 
     def close(self):

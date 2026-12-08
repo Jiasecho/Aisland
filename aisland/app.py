@@ -241,6 +241,9 @@ def main():
     ctx.brightness = BrightnessService()
     ctx.radio = RadioService()
     ctx.windows = WindowService()
+    if verify_output is not None:
+        # Isolated UI checks must not inspect or react to the user's real apps.
+        ctx.windows.covering_app_monitors = lambda: frozenset()
     ctx.notify = NotifyService()
     ctx.weather = WeatherService()
     ctx.network = NetworkService()

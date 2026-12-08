@@ -208,7 +208,7 @@ class OledChecks(unittest.TestCase):
         island = self.main.island
         island.set_oled_option("auto_hide", True)
         island.oled.last_interaction = time.monotonic() - 700
-        with patch.object(self.displays.ctx.windows, "foreground_fullscreen_video_monitor", return_value=None):
+        with patch.object(self.displays.ctx.windows, "covering_app_monitors", return_value=frozenset()):
             self.displays.timer.timeout.emit()
         self.assertTrue(island._oled_hidden)
         island.set_oled_option("enabled", False)
